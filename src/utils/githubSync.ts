@@ -4,6 +4,7 @@
  */
 
 import { Child, Task, Penalty, Reward, Transaction, ApprovalRequest } from '../types';
+import type { ParentAuthConfig } from './parentAuth';
 
 export interface SyncDataPayload {
   children: Child[];
@@ -12,6 +13,7 @@ export interface SyncDataPayload {
   rewards: Reward[];
   transactions: Transaction[];
   requests?: ApprovalRequest[];
+  parentAuth?: ParentAuthConfig;
   updatedAt: string;
   deviceInfo?: string;
 }
