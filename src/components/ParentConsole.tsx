@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Users, 
@@ -14,8 +14,6 @@ import {
   Trash2, 
   Sparkles, 
   Coins, 
-  Lock, 
-  Unlock, 
   Volume2, 
   VolumeX, 
   PlusCircle, 
@@ -57,6 +55,8 @@ interface ParentConsoleProps {
   onMoveReward: (id: string, direction: 'up' | 'down') => void;
   
   onClearTransactions: () => void;
+  onChangePassword: () => void;
+  onLogoutParent: () => void;
 }
 
 export default function ParentConsole({
@@ -78,11 +78,9 @@ export default function ParentConsole({
   onDeleteReward,
   onMoveReward,
   onClearTransactions,
+  onChangePassword,
+  onLogoutParent,
 }: ParentConsoleProps) {
-  // Parent Verification Gate
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
-  const [mathProblem, setMathProblem] = useState<{ num1: number; num2: number; answer: number }>({ num1: 0, num2: 0, answer: 0 });
-  const [parentCodeInput, setParentCodeInput] = useState<string>('');
   const [authError, setAuthError] = useState<string>('');
 
   // Audio Toggle
@@ -141,42 +139,6 @@ export default function ParentConsole({
     cancelText?: string;
     type?: 'danger' | 'info';
   } | null>(null);
-
-  // Generate math prompt upon mounting
-  const generateMathProblem = () => {
-    const list = [
-      { n1: 7, n2: 8, r: 56 },
-      { n1: 6, n2: 9, r: 54 },
-      { n1: 8, n2: 9, r: 72 },
-      { n1: 5, n2: 9, r: 45 },
-      { n1: 7, n2: 6, r: 42 },
-      { n1: 8, n2: 4, r: 32 }
-    ];
-    const picked = list[Math.floor(Math.random() * list.length)];
-    setMathProblem({ num1: picked.n1, num2: picked.n2, answer: picked.r });
-    setParentCodeInput('');
-    setAuthError('');
-  };
-
-  useEffect(() => {
-    if (!isAuthenticated) {
-      generateMathProblem();
-    }
-  }, [isAuthenticated]);
-
-  const handleVerify = (e: React.FormEvent) => {
-    e.preventDefault();
-    const ans = parseInt(parentCodeInput, 10);
-    if (ans === mathProblem.answer || parentCodeInput === '8888') {
-      setIsAuthenticated(true);
-      audio.playUnlock();
-      triggerCoinShower(10);
-    } else {
-      audio.playError();
-      setAuthError('验证算式错误，请重试！(提示：如果是紧急调试，可输入8888通关)');
-      setParentCodeInput('');
-    }
-  };
 
   // Sound switch toggle
   const toggleSoundConfig = () => {
@@ -292,64 +254,6 @@ export default function ParentConsole({
   // Kids avatar list for selection
   const CHILDREN_EMOJIS = ['🦊', '🐱', '🐼', '🐯', '🐨', '🦁', '🦖', '🦄', '🐰', '🐷'];
 
-  if (!isAuthenticated) {
-    return (
-      <div className="max-w-md mx-auto bg-white rounded-3xl border border-slate-100 p-8 shadow-xl text-center" id="parent-gate">
-        <div className="bg-amber-100 text-amber-600 p-4 rounded-2xl w-16 h-16 flex items-center justify-center mx-auto mb-4 border border-amber-200">
-          <Lock className="w-8 h-8" />
-        </div>
-        
-        <h2 className="text-xl font-extrabold text-slate-800">🧸 锁定的家长控制台</h2>
-        <p className="text-xs text-slate-500 mt-2 max-w-sm mx-auto leading-relaxed">
-          为了确保金币发放公平公正，进入后台需要先通过快速心算问答（防调皮的小朋友自行修改金币）。
-        </p>
-
-        <form onSubmit={handleVerify} className="mt-6 space-y-4">
-          <div className="bg-slate-50 border border-slate-100 rounded-2xl p-5">
-            <span className="text-xs text-slate-400 font-bold tracking-wider block uppercase mb-1">
-              请回答心算题目：
-            </span>
-            <span className="text-3xl font-black text-slate-800 tracking-wider">
-              {mathProblem.num1} × {mathProblem.num2} = ?
-            </span>
-          </div>
-
-          <div className="space-y-1">
-            <input
-              type="text"
-              pattern="[0-9]*"
-              inputMode="numeric"
-              placeholder="请输入乘法结果"
-              value={parentCodeInput}
-              onChange={(e) => setParentCodeInput(e.target.value)}
-              className="w-full text-center text-lg font-bold py-3.5 px-4 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-4 focus:ring-amber-200 focus:border-amber-400"
-              required
-              autoFocus
-            />
-            {authError && (
-              <p className="text-red-500 text-[11px] leading-tight flex items-center gap-1 mt-1 justify-center">
-                <AlertCircle className="w-3 h-3 text-red-500 shrink-0" />
-                {authError}
-              </p>
-            )}
-          </div>
-
-          <button
-            type="submit"
-            className="w-full bg-slate-800 hover:bg-slate-900 text-white font-extrabold py-3.5 px-4 rounded-xl shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Unlock className="w-4 h-4" />
-            解锁家长后台控制面板
-          </button>
-        </form>
-
-        <div className="mt-6 text-[10px] text-slate-400">
-          小贴士：家长可全权在此管理获取金币任务及兑换奖励项目
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-8" id="parent-console-panel">
       
@@ -392,10 +296,14 @@ export default function ParentConsole({
             </button>
 
             <button
-              onClick={() => {
-                setIsAuthenticated(false);
-                audio.playError();
-              }}
+              onClick={onChangePassword}
+              className="bg-slate-800 hover:bg-slate-700/80 border border-slate-700 text-xs text-slate-300 px-3.5 py-2 rounded-xl font-bold transition-all cursor-pointer"
+            >
+              🔑 修改家长密码
+            </button>
+
+            <button
+              onClick={onLogoutParent}
               className="bg-slate-800 hover:bg-slate-700/80 border border-slate-700 text-xs text-slate-300 px-3.5 py-2 rounded-xl font-bold transition-all cursor-pointer"
             >
               🔒 锁定并退出后台
