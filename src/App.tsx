@@ -40,6 +40,19 @@ import CoinShower, { triggerCoinShower } from './components/CoinShower';
 import KidsDashboard from './components/KidsDashboard';
 import ParentConsole from './components/ParentConsole';
 import LoginScreen from './components/LoginScreen';
+import {
+  ParentAuthConfig,
+  LEGACY_PIN_KEY,
+  authScope,
+  clearParentSession,
+  createParentAuth,
+  postParentAuth,
+  readLocalAuth,
+  readParentSession,
+  saveParentSession,
+  verifyParentPassword,
+  writeLocalAuth,
+} from './utils/parentAuth';
 
 // Preseeded default children to make evaluation immediate and premium
 const DEFAULT_CHILDREN: Child[] = [
@@ -123,19 +136,7 @@ export default function App() {
     catch { return []; }
   });
   const [parentUnlocked, setParentUnlocked] = useState(false);
-  const unlockParent = () => {
-    let pin = localStorage.getItem('kids-coins-parent-pin');
-    if (!pin) {
-      const first = window.prompt('首次设置家长密码（至少4位）');
-      if (!first || first.length < 4) return false;
-      if (window.prompt('再次输入家长密码') !== first) { window.alert('两次密码不一致'); return false; }
-      localStorage.setItem('kids-coins-parent-pin', first);
-    } else if (window.prompt('输入家长密码') !== pin) {
-      window.alert('密码不正确'); return false;
-    }
-    setParentUnlocked(true);
-    return true;
-  };
+  const [parentAuth, setParentAuth] = useState<ParentAuthConfig | undefined>(() => readLocalAuth());
 
   const [currentUser, setCurrentUser] = useState<string>(() => {
     return localStorage.getItem('kids-coins-user') || '';
@@ -169,6 +170,126 @@ export default function App() {
   const isDirtyRef = useRef<boolean>(false);
   const isPullingRef = useRef<boolean>(false);
   const processingRequestIdsRef = useRef<Set<string>>(new Set());
+
+  const setCurrentParentAuth = (config: ParentAuthConfig) => {
+    setParentAuth(config);
+    writeLocalAuth(config);
+  };
+
+  const authenticatePassword = async (password: string, config: ParentAuthConfig): Promise<'server' | 'static' | null> => {
+    if (gitSyncEnabled && gitToken.trim() && gitGistId.trim()) {
+      const response = await postParentAuth('verify', { token: gitToken.trim(), gistId: gitGistId.trim(), password });
+      if (response) return response.ok ? 'server' : null;
+    }
+    return (await verifyParentPassword(password, config)) ? 'static' : null;
+  };
+
+  const restoreParentSession = async (config: ParentAuthConfig): Promise<boolean> => {
+    const scope = authScope(gitSyncEnabled ? gitGistId : '');
+    const session = readParentSession(scope, config.passwordVersion);
+    if (!session) return false;
+    if (session.mode === 'server') {
+      const response = await postParentAuth('status', { token: gitToken.trim(), gistId: gitGistId.trim() });
+      if (!response?.ok) {
+        clearParentSession();
+        return false;
+      }
+    }
+    setParentUnlocked(true);
+    return true;
+  };
+
+  const migrateLegacyPin = async (remote: SyncDataPayload): Promise<ParentAuthConfig | null> => {
+    const legacyPin = localStorage.getItem(LEGACY_PIN_KEY);
+    if (!legacyPin) return null;
+    const entered = window.prompt('请输入本机旧家长密码以完成安全迁移');
+    if (entered !== legacyPin) {
+      window.alert('旧密码不正确，未执行迁移');
+      return null;
+    }
+    const config = await createParentAuth(legacyPin, { allowLegacyPin: true });
+    await updateGist(gitToken.trim(), gitGistId.trim(), { ...remote, parentAuth: config, updatedAt: new Date().toISOString() });
+    localStorage.removeItem(LEGACY_PIN_KEY);
+    setCurrentParentAuth(config);
+    return config;
+  };
+
+  const unlockParent = async (): Promise<boolean> => {
+    let config = parentAuth;
+    if (gitSyncEnabled && gitToken.trim() && gitGistId.trim()) {
+      try {
+        const remote = await getGist(gitToken.trim(), gitGistId.trim());
+        if (!remote) throw new Error('云端数据不存在');
+        config = remote.parentAuth;
+        if (!config) config = await migrateLegacyPin(remote) || undefined;
+        if (!config) {
+          window.alert('该 Gist 尚未设置统一家长密码。请先在保存旧本地密码的原设备上完成迁移，当前设备不能抢先初始化。');
+          return false;
+        }
+        setCurrentParentAuth(config);
+      } catch (error: any) {
+        window.alert(error?.message || '无法读取云端家长认证信息');
+        return false;
+      }
+    } else if (!config) {
+      const legacyPin = localStorage.getItem(LEGACY_PIN_KEY);
+      const first = legacyPin || window.prompt('首次设置家长密码（至少 8 位）');
+      if (!first) return false;
+      const confirm = legacyPin ? window.prompt('请输入本机旧家长密码以完成安全迁移') : window.prompt('再次输入家长密码');
+      if (confirm !== first) { window.alert('两次密码不一致或旧密码不正确'); return false; }
+      config = await createParentAuth(first, { allowLegacyPin: Boolean(legacyPin) });
+      setCurrentParentAuth(config);
+      localStorage.removeItem(LEGACY_PIN_KEY);
+    }
+
+    if (await restoreParentSession(config)) return true;
+    const password = window.prompt('输入家长密码');
+    if (!password) return false;
+    const mode = await authenticatePassword(password, config);
+    if (!mode) { window.alert('密码不正确'); return false; }
+    saveParentSession(authScope(gitSyncEnabled ? gitGistId : ''), config.passwordVersion, mode);
+    setParentUnlocked(true);
+    return true;
+  };
+
+  const logoutParent = async () => {
+    clearParentSession();
+    await postParentAuth('logout', {});
+    setParentUnlocked(false);
+    setIsAdminMode(false);
+    showToast('家长后台已锁定', 'amber');
+  };
+
+  const changeParentPassword = async () => {
+    if (!parentAuth) return;
+    const current = window.prompt('请输入当前家长密码');
+    if (!current) return;
+    const mode = await authenticatePassword(current, parentAuth);
+    if (!mode) { window.alert('当前密码不正确'); return; }
+    const next = window.prompt('请输入新的家长密码（至少 8 位）');
+    if (!next) return;
+    if (window.prompt('再次输入新的家长密码') !== next) { window.alert('两次新密码不一致'); return; }
+    try {
+      const config = await createParentAuth(next);
+      if (gitSyncEnabled && gitToken.trim() && gitGistId.trim()) {
+        const remote = await getGist(gitToken.trim(), gitGistId.trim());
+        if (!remote?.parentAuth || remote.parentAuth.passwordVersion !== parentAuth.passwordVersion) {
+          clearParentSession();
+          setParentUnlocked(false);
+          window.alert('云端密码已在其他设备变更，请重新登录');
+          return;
+        }
+        await updateGist(gitToken.trim(), gitGistId.trim(), { ...remote, parentAuth: config, updatedAt: new Date().toISOString() });
+      }
+      setCurrentParentAuth(config);
+      clearParentSession();
+      const nextMode = gitSyncEnabled ? await authenticatePassword(next, config) : 'static';
+      if (nextMode) saveParentSession(authScope(gitSyncEnabled ? gitGistId : ''), config.passwordVersion, nextMode);
+      showToast('家长密码已更新，其他设备的旧登录状态已失效', 'success');
+    } catch (error: any) {
+      showToast(error?.message || '修改密码失败', 'error');
+    }
+  };
 
   // Custom non-blocking interactive confirmation modal state
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -251,6 +372,14 @@ export default function App() {
     if (Array.isArray(payload.rewards)) setRewards(payload.rewards);
     if (Array.isArray(payload.transactions)) setTransactions(payload.transactions);
     if (Array.isArray(payload.requests)) setRequests(payload.requests);
+    if (payload.parentAuth) {
+      if (parentAuth && parentAuth.passwordVersion !== payload.parentAuth.passwordVersion) {
+        clearParentSession();
+        setParentUnlocked(false);
+        setIsAdminMode(false);
+      }
+      setCurrentParentAuth(payload.parentAuth);
+    }
     
     const nowStr = new Date().toLocaleString();
     setGitLastSynced(nowStr);
@@ -296,6 +425,14 @@ export default function App() {
     setSyncErrorMessage('');
 
     try {
+      const remote = await getGist(cleanToken, cleanGistId);
+      const authoritativeAuth = remote?.parentAuth ?? parentAuth;
+      if (remote?.parentAuth && parentAuth && remote.parentAuth.passwordVersion !== parentAuth.passwordVersion) {
+        clearParentSession();
+        setParentUnlocked(false);
+        setIsAdminMode(false);
+        setCurrentParentAuth(remote.parentAuth);
+      }
       const payload: SyncDataPayload = {
         children: overrideData?.children ?? children,
         tasks: overrideData?.tasks ?? tasks,
@@ -303,6 +440,7 @@ export default function App() {
         rewards: overrideData?.rewards ?? rewards,
         transactions: overrideData?.transactions ?? transactions,
         requests: overrideData?.requests ?? requests,
+        parentAuth: authoritativeAuth,
         updatedAt: new Date().toISOString(),
         deviceInfo: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 50) : 'Web'
       };
@@ -486,6 +624,10 @@ export default function App() {
       const remoteData = await getGist(cleanToken, cleanGistId);
 
       if (remoteData) {
+        if (!remoteData.parentAuth) {
+          const migrated = await migrateLegacyPin(remoteData);
+          if (migrated) remoteData.parentAuth = migrated;
+        }
         applyRemotePayload(remoteData);
         setGitSyncEnabled(true);
         triggerCoinShower(15);
@@ -535,6 +677,15 @@ export default function App() {
 
     try {
       await testGitHubToken(cleanToken);
+      let cloudAuth = parentAuth;
+      const legacyPin = localStorage.getItem(LEGACY_PIN_KEY);
+      if (!cloudAuth && legacyPin) cloudAuth = await createParentAuth(legacyPin, { allowLegacyPin: true });
+      if (!cloudAuth) {
+        const first = window.prompt('请为新的云同步空间设置统一家长密码（至少 8 位）');
+        if (!first) return;
+        if (window.prompt('再次输入统一家长密码') !== first) throw new Error('两次密码不一致');
+        cloudAuth = await createParentAuth(first);
+      }
       const payload: SyncDataPayload = {
         children,
         tasks,
@@ -542,12 +693,15 @@ export default function App() {
         rewards,
         transactions,
         requests,
+        parentAuth: cloudAuth,
         updatedAt: new Date().toISOString(),
         deviceInfo: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 50) : 'Web'
       };
 
       const newId = await createGist(cleanToken, payload);
       setGitGistId(newId);
+      setCurrentParentAuth(cloudAuth);
+      localStorage.removeItem(LEGACY_PIN_KEY);
       setGitSyncEnabled(true);
       setSyncStatus('synced');
       setGitLastSynced(new Date().toLocaleString());
@@ -1044,8 +1198,8 @@ export default function App() {
 
               <button
                 id="goto-parent-backoffice-btn"
-                onClick={() => {
-                  if (!parentUnlocked && !unlockParent()) return;
+                onClick={async () => {
+                  if (!parentUnlocked && !await unlockParent()) return;
                   setIsAdminMode(true);
                   audio.playUnlock();
                 }}
@@ -1162,6 +1316,8 @@ export default function App() {
                 onDeleteReward={handleDeleteReward}
                 onMoveReward={handleMoveReward}
                 onClearTransactions={handleClearTransactions}
+                onChangePassword={changeParentPassword}
+                onLogoutParent={logoutParent}
               />
               </>
             </motion.div>
