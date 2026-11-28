@@ -120,6 +120,19 @@ export function writeLocalAuth(config: ParentAuthConfig): void {
 }
 
 export async function postParentAuth(action: 'verify' | 'status' | 'logout', body: Record<string, unknown>): Promise<Response | null> {
+  if (action === 'verify') {
+    // Confirm the auth API without sending a password to a static host.
+    const capability = await fetch('/api/auth/capabilities', { cache: 'no-store' }).catch(() => null);
+    if (!capability?.ok) return null;
+    const config = await capability.json().catch(() => null);
+    if (config?.kidScoreParentAuth !== true) return null;
+    return fetch('/api/auth/verify', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).catch(() => new Response(null, { status: 503 }));
+  }
   try {
     const response = await fetch(`/api/auth/${action}`, {
       method: 'POST',

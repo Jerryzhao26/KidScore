@@ -5,10 +5,19 @@ import {
   authScope,
   clearParentSession,
   createParentAuth,
+  postParentAuth,
   readParentSession,
   saveParentSession,
   verifyParentPassword,
 } from './parentAuth';
+
+test('static hosting receives only a capability check, without a password', async (context) => {
+  const fetchMock = context.mock.method(globalThis, 'fetch', async () =>
+    new Response('Not found', { status: 404 }));
+  assert.equal(await postParentAuth('verify', { password: 'test-fixture-password' }), null);
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.deepEqual(fetchMock.mock.calls[0].arguments, ['/api/auth/capabilities', { cache: 'no-store' }]);
+});
 
 class MemoryStorage {
   private values = new Map<string, string>();

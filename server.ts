@@ -94,6 +94,11 @@ async function startServer() {
 
   const failedAuth = new Map<string, { count: number; resetAt: number }>();
 
+  app.get("/api/auth/capabilities", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    return res.json({ kidScoreParentAuth: Boolean(sessionSecret()) });
+  });
+
   app.post("/api/auth/verify", async (req, res) => {
     const secret = sessionSecret();
     if (!secret) return res.status(503).json({ error: "服务端会话尚未配置" });

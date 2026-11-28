@@ -199,7 +199,7 @@ export default function App() {
     return true;
   };
 
-  const migrateLegacyPin = async (remote: SyncDataPayload): Promise<ParentAuthConfig | null> => {
+  const migrateLegacyPin = async (): Promise<ParentAuthConfig | null> => {
     const legacyPin = localStorage.getItem(LEGACY_PIN_KEY);
     if (!legacyPin) return null;
     const entered = window.prompt('请输入本机旧家长密码以完成安全迁移');
@@ -208,7 +208,12 @@ export default function App() {
       return null;
     }
     const config = await createParentAuth(legacyPin, { allowLegacyPin: true });
-    await updateGist(gitToken.trim(), gitGistId.trim(), { ...remote, parentAuth: config, updatedAt: new Date().toISOString() });
+    const token = gitToken.trim();
+    const gistId = gitGistId.trim();
+    const latest = await getGist(token, gistId);
+    if (!latest) throw new Error('云端数据不存在，未执行迁移');
+    if (latest.parentAuth) return latest.parentAuth;
+    await updateGist(token, gistId, { ...latest, parentAuth: config, updatedAt: new Date().toISOString() });
     localStorage.removeItem(LEGACY_PIN_KEY);
     setCurrentParentAuth(config);
     return config;
@@ -221,7 +226,7 @@ export default function App() {
         const remote = await getGist(gitToken.trim(), gitGistId.trim());
         if (!remote) throw new Error('云端数据不存在');
         config = remote.parentAuth;
-        if (!config) config = await migrateLegacyPin(remote) || undefined;
+        if (!config) config = await migrateLegacyPin() || undefined;
         if (!config) {
           window.alert('该 Gist 尚未设置统一家长密码。请先在保存旧本地密码的原设备上完成迁移，当前设备不能抢先初始化。');
           return false;
@@ -426,7 +431,7 @@ export default function App() {
 
     try {
       const remote = await getGist(cleanToken, cleanGistId);
-      const authoritativeAuth = remote?.parentAuth ?? parentAuth;
+      const authoritativeAuth = remote?.parentAuth;
       if (remote?.parentAuth && parentAuth && remote.parentAuth.passwordVersion !== parentAuth.passwordVersion) {
         clearParentSession();
         setParentUnlocked(false);
@@ -625,7 +630,7 @@ export default function App() {
 
       if (remoteData) {
         if (!remoteData.parentAuth) {
-          const migrated = await migrateLegacyPin(remoteData);
+          const migrated = await migrateLegacyPin();
           if (migrated) remoteData.parentAuth = migrated;
         }
         applyRemotePayload(remoteData);
